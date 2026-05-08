@@ -118,7 +118,7 @@ export async function listInboxMessages(options: ListInboxMessagesOptions = {}) 
 export async function listConversationSummaries(limit = 100) {
   const store = getWhatsappInboxStore();
   const maxScan = Math.max(clampLimit(limit, 1, 5000) * 25, 1500);
-  const blobs = (await listAllInboxBlobs()).slice(0, maxScan);
+  const blobs = await listAllInboxBlobs({ maxPerPrefix: maxScan });
 
   const map = new Map<
     string,
@@ -165,14 +165,29 @@ export async function listConversationSummaries(limit = 100) {
     .slice(0, clampLimit(limit, 1, 5000));
 }
 
-async function listAllInboxBlobs() {
+async function listAllInboxBlobs(options?: { maxPerPrefix?: number }) {
   const store = getWhatsappInboxStore();
+  const maxPerPrefix = options?.maxPerPrefix;
   const [inbound, outbound] = await Promise.all([
-    store.list({ prefix: 'inbound/' }),
-    store.list({ prefix: 'outbound/' }),
+    listBlobPrefix(store, 'inbound/', maxPerPrefix),
+    listBlobPrefix(store, 'outbound/', maxPerPrefix),
   ]);
 
-  return [...inbound.blobs, ...outbound.blobs].sort((a, b) => getBlobTimestamp(b) - getBlobTimestamp(a));
+  return [...inbound, ...outbound].sort((a, b) => getBlobTimestamp(b) - getBlobTimestamp(a));
+}
+
+async function listBlobPrefix(store: ReturnType<typeof getWhatsappInboxStore>, prefix: string, maxBlobs?: number) {
+  if (!maxBlobs) {
+    const result = await store.list({ prefix });
+    return result.blobs;
+  }
+
+  const blobs: Array<{ etag: string; key: string; uploaded_at?: string; uploadedAt?: string }> = [];
+  for await (const page of store.list({ prefix, paginate: true })) {
+    blobs.push(...page.blobs);
+    if (blobs.length >= maxBlobs) break;
+  }
+  return blobs.slice(0, maxBlobs);
 }
 
 function getBlobTimestamp(blob: unknown) {
