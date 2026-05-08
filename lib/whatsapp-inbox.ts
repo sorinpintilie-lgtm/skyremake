@@ -141,30 +141,35 @@ export async function listConversationSummaries(limit = 100) {
   >();
 
   for (const blob of blobs) {
-    const value = await store.get(blob.key, { type: 'json' });
-    const message = value as InboxMessage | null;
-    if (!message) continue;
+    try {
+      const value = await store.get(blob.key, { type: 'json' });
+      const message = value as InboxMessage | null;
+      if (!message) continue;
 
-    const key = getConversationKey(message);
-    if (!key) continue;
+      const key = getConversationKey(message);
+      if (!key) continue;
 
-    const current = map.get(key);
-    if (!current || current.lastMessageAt < message.receivedAt) {
-      map.set(key, {
-        contactId: key,
-        contactName: message.contactName,
-        lastMessageAt: message.receivedAt,
-        lastPreview: message.preview,
-        unreadCount: message.direction === 'inbound' && !message.acknowledged ? 1 : 0,
-        replyCount: message.direction === 'inbound' ? 1 : 0,
-        lastDirection: message.direction,
-      });
+      const current = map.get(key);
+      if (!current || current.lastMessageAt < message.receivedAt) {
+        map.set(key, {
+          contactId: key,
+          contactName: message.contactName,
+          lastMessageAt: message.receivedAt,
+          lastPreview: message.preview,
+          unreadCount: message.direction === 'inbound' && !message.acknowledged ? 1 : 0,
+          replyCount: message.direction === 'inbound' ? 1 : 0,
+          lastDirection: message.direction,
+        });
+        continue;
+      }
+
+      if (!current.contactName && message.contactName) current.contactName = message.contactName;
+      if (message.direction === 'inbound' && !message.acknowledged) current.unreadCount += 1;
+      if (message.direction === 'inbound') current.replyCount += 1;
+    } catch (error) {
+      console.error('[whatsapp-inbox] Failed to read conversation blob', blob.key, error);
       continue;
     }
-
-    if (!current.contactName && message.contactName) current.contactName = message.contactName;
-    if (message.direction === 'inbound' && !message.acknowledged) current.unreadCount += 1;
-    if (message.direction === 'inbound') current.replyCount += 1;
   }
 
   return Array.from(map.values())
