@@ -9,8 +9,22 @@ export async function GET(request: NextRequest) {
 
   const url = new URL(request.url);
   const contactId = url.searchParams.get('contactId') ?? '';
-  const items = await listInboxMessages({ contactId: contactId || undefined, limit: contactId ? 400 : 800 });
-  return NextResponse.json({ ok: true, items: items.sort((a, b) => (a.receivedAt > b.receivedAt ? 1 : -1)) });
+  const directionParam = url.searchParams.get('direction');
+  const direction = directionParam === 'inbound' || directionParam === 'outbound' ? directionParam : undefined;
+  const limitParam = Number(url.searchParams.get('limit') ?? (contactId ? '1000' : '5000'));
+  const limit = Number.isFinite(limitParam) ? Math.min(Math.max(Math.trunc(limitParam), 1), 5000) : (contactId ? 1000 : 5000);
+
+  const items = await listInboxMessages({
+    contactId: contactId || undefined,
+    direction,
+    limit,
+  });
+
+  return NextResponse.json({
+    ok: true,
+    count: items.length,
+    items: items.sort((a, b) => (a.receivedAt > b.receivedAt ? 1 : -1)),
+  });
 }
 
 export async function POST(request: NextRequest) {

@@ -34,6 +34,13 @@ type InboxMessage = {
   raw: unknown;
 };
 
+type ListInboxMessagesOptions = {
+  onlyUnacknowledged?: boolean;
+  limit?: number;
+  contactId?: string;
+  direction?: 'inbound' | 'outbound';
+};
+
 export function getWhatsappInboxStore() {
   return getStore(STORE_NAME);
 }
@@ -52,14 +59,17 @@ export async function getInboxMessage(messageId: string): Promise<InboxMessage |
   return (outbound as InboxMessage | null) ?? null;
 }
 
-export async function updateOutboundStatus(messageId: string, statusUpdate: {
-  status: DeliveryStatus;
-  timestamp: string | null;
-  receivedAt: string;
-  errors?: unknown[] | null;
-  errorMessage?: string | null;
-  errorCode?: number | null;
-}) {
+export async function updateOutboundStatus(
+  messageId: string,
+  statusUpdate: {
+    status: DeliveryStatus;
+    timestamp: string | null;
+    receivedAt: string;
+    errors?: unknown[] | null;
+    errorMessage?: string | null;
+    errorCode?: number | null;
+  },
+) {
   const current = await getInboxMessage(messageId);
   if (!current || current.direction !== 'outbound') return null;
 
@@ -84,58 +94,87 @@ export async function updateOutboundStatus(messageId: string, statusUpdate: {
   return updated;
 }
 
-export async function listInboxMessages(options?: { onlyUnacknowledged?: boolean; limit?: number; contactId?: string }) {
+export async function listInboxMessages(options: ListInboxMessagesOptions = {}) {
   const store = getWhatsappInboxStore();
-  const limit = options?.limit ?? 100;
-  const [inbound, outbound] = await Promise.all([
-    store.list({ prefix: 'inbound/', paginate: false }),
-    store.list({ prefix: 'outbound/', paginate: false }),
-  ]);
+  const limit = clampLimit(options.limit ?? 100, 1, 5000);
+  const blobs = await listAllInboxBlobs();
+  const filtered: InboxMessage[] = [];
+  const wantedConversation = normalizeContactId(options.contactId);
 
-  const blobs = [...inbound.blobs, ...outbound.blobs]
-    .sort((a, b) => {
-      const aTs = getBlobTimestamp(a);
-      const bTs = getBlobTimestamp(b);
-      return bTs - aTs;
-    })
-    .slice(0, Math.max(limit * 4, limit));
+  for (const blob of blobs) {
+    const value = await store.get(blob.key, { type: 'json' });
+    const row = value as InboxMessage | null;
+    if (!row) continue;
+    if (options.direction && row.direction !== options.direction) continue;
+    if (options.onlyUnacknowledged && row.acknowledged === true) continue;
+    if (wantedConversation && getConversationKey(row) !== wantedConversation) continue;
+    filtered.push(row);
+    if (filtered.length >= limit) break;
+  }
 
-  const rows = await Promise.all(
+  return filtered;
+}
+
+export async function listConversationSummaries(limit = 100) {
+  const store = getWhatsappInboxStore();
+  const blobs = await listAllInboxBlobs();
+  const messages = await Promise.all(
     blobs.map(async (blob) => {
       const value = await store.get(blob.key, { type: 'json' });
       return value as InboxMessage | null;
     }),
   );
 
-  let filtered = rows.filter((row): row is InboxMessage => Boolean(row));
-  if (options?.onlyUnacknowledged) filtered = filtered.filter((row) => row.acknowledged !== true);
-  if (options?.contactId) filtered = filtered.filter((row) => row.contactId === options.contactId);
-  return filtered.slice(0, limit);
-}
-
-export async function listConversationSummaries(limit = 100) {
-  const messages = await listInboxMessages({ limit: 500 });
-  const map = new Map<string, { contactId: string; contactName: string | null; lastMessageAt: string; lastPreview: string; unreadCount: number; lastDirection: 'inbound' | 'outbound' }>();
+  const map = new Map<
+    string,
+    {
+      contactId: string;
+      contactName: string | null;
+      lastMessageAt: string;
+      lastPreview: string;
+      unreadCount: number;
+      replyCount: number;
+      lastDirection: 'inbound' | 'outbound';
+    }
+  >();
 
   for (const message of messages) {
-    const current = map.get(message.contactId);
+    if (!message) continue;
+    const key = getConversationKey(message);
+    if (!key) continue;
+
+    const current = map.get(key);
     if (!current || current.lastMessageAt < message.receivedAt) {
-      map.set(message.contactId, {
-        contactId: message.contactId,
+      map.set(key, {
+        contactId: key,
         contactName: message.contactName,
         lastMessageAt: message.receivedAt,
         lastPreview: message.preview,
         unreadCount: message.direction === 'inbound' && !message.acknowledged ? 1 : 0,
+        replyCount: message.direction === 'inbound' ? 1 : 0,
         lastDirection: message.direction,
       });
-    } else if (message.direction === 'inbound' && !message.acknowledged) {
-      current.unreadCount += 1;
+      continue;
     }
+
+    if (!current.contactName && message.contactName) current.contactName = message.contactName;
+    if (message.direction === 'inbound' && !message.acknowledged) current.unreadCount += 1;
+    if (message.direction === 'inbound') current.replyCount += 1;
   }
 
   return Array.from(map.values())
     .sort((a, b) => (a.lastMessageAt < b.lastMessageAt ? 1 : -1))
-    .slice(0, limit);
+    .slice(0, clampLimit(limit, 1, 5000));
+}
+
+async function listAllInboxBlobs() {
+  const store = getWhatsappInboxStore();
+  const [inbound, outbound] = await Promise.all([
+    store.list({ prefix: 'inbound/' }),
+    store.list({ prefix: 'outbound/' }),
+  ]);
+
+  return [...inbound.blobs, ...outbound.blobs].sort((a, b) => getBlobTimestamp(b) - getBlobTimestamp(a));
 }
 
 function getBlobTimestamp(blob: unknown) {
@@ -163,4 +202,19 @@ export function inboxKey(direction: 'inbound' | 'outbound', messageId: string) {
   return `${direction}/${messageId}.json`;
 }
 
-export type { InboxMessage, DeliveryStatus };
+export function normalizeContactId(value: string | null | undefined) {
+  return (value ?? '').replace(/\D/g, '');
+}
+
+export function getConversationKey(message: Pick<InboxMessage, 'direction' | 'from' | 'to' | 'contactId'>) {
+  return message.direction === 'inbound'
+    ? normalizeContactId(message.from || message.contactId)
+    : normalizeContactId(message.to || message.contactId);
+}
+
+function clampLimit(value: number, min: number, max: number) {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(Math.max(Math.trunc(value), min), max);
+}
+
+export type { InboxMessage, DeliveryStatus, ListInboxMessagesOptions };

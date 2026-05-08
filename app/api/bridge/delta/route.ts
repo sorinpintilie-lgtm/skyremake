@@ -10,8 +10,14 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const since = url.searchParams.get('since') ?? '';
   const contactId = url.searchParams.get('contactId') ?? '';
+  const directionParam = url.searchParams.get('direction');
+  const direction = directionParam === 'inbound' || directionParam === 'outbound' ? directionParam : undefined;
 
-  const items = await listInboxMessages({ contactId: contactId || undefined, limit: 200 });
+  const items = await listInboxMessages({
+    contactId: contactId || undefined,
+    direction,
+    limit: contactId ? 1000 : 5000,
+  });
 
   let filtered = items;
   if (since) {

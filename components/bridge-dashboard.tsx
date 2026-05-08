@@ -30,8 +30,12 @@ type Conversation = {
   lastMessageAt: string;
   lastPreview: string;
   unreadCount: number;
+  replyCount: number;
   lastDirection: 'inbound' | 'outbound';
 };
+
+type ConversationFilter = 'all' | 'replies' | 'unread';
+type MessageFilter = 'all' | 'inbound' | 'outbound';
 
 function normalizeContactId(value: string | null | undefined) {
   return (value ?? '').replace(/\D/g, '');
@@ -48,7 +52,7 @@ function mergeMessages(existing: Message[], incoming: Message[]): Message[] {
   for (const message of incoming) {
     byId.set(message.messageId, message);
   }
-  return Array.from(byId.values());
+  return Array.from(byId.values()).sort((a, b) => (a.receivedAt > b.receivedAt ? 1 : -1));
 }
 
 function buildConversations(items: Message[]): Conversation[] {
@@ -64,10 +68,12 @@ function buildConversations(items: Message[]): Conversation[] {
         lastMessageAt: message.receivedAt,
         lastPreview: message.preview,
         unreadCount: message.direction === 'inbound' && !message.acknowledged ? 1 : 0,
+        replyCount: message.direction === 'inbound' ? 1 : 0,
         lastDirection: message.direction,
       });
-    } else if (message.direction === 'inbound' && !message.acknowledged) {
-      current.unreadCount += 1;
+    } else {
+      if (message.direction === 'inbound' && !message.acknowledged) current.unreadCount += 1;
+      if (message.direction === 'inbound') current.replyCount += 1;
       if (!current.contactName && message.contactName) current.contactName = message.contactName;
     }
   }
@@ -83,22 +89,52 @@ function getLatestTimestamp(items: Message[]): string | null {
   return latest;
 }
 
+function matchesConversationFilter(item: Conversation, filter: ConversationFilter) {
+  if (filter === 'replies') return item.replyCount > 0;
+  if (filter === 'unread') return item.unreadCount > 0;
+  return true;
+}
+
+function matchesSearch(item: Conversation, query: string) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [item.contactName ?? '', item.contactId, item.lastPreview]
+    .join(' ')
+    .toLowerCase()
+    .includes(q);
+}
+
 export default function BridgeDashboard() {
   const [allMessages, setAllMessages] = useState<Message[]>([]);
   const [selected, setSelected] = useState<string>('');
   const [draft, setDraft] = useState('');
   const [manualTo, setManualTo] = useState('');
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState('');
+  const [conversationFilter, setConversationFilter] = useState<ConversationFilter>('all');
+  const [messageFilter, setMessageFilter] = useState<MessageFilter>('all');
   const latestRef = useRef<string | null>(null);
   const autoSelectedRef = useRef(false);
 
   const loadFull = useCallback(async () => {
-    const res = await fetch('/api/bridge/messages', { cache: 'no-store' });
-    const data = await res.json();
-    if (data.ok) {
-      setAllMessages(data.items);
-      latestRef.current = getLatestTimestamp(data.items);
+    try {
+      setLoading(true);
+      setLoadError('');
+      const res = await fetch('/api/bridge/messages?limit=5000', { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data?.error || `Load failed (${res.status})`);
+      }
+      const items = Array.isArray(data.items) ? (data.items as Message[]) : [];
+      setAllMessages(items);
+      latestRef.current = getLatestTimestamp(items);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Nu am putut încărca mesajele.');
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -107,54 +143,66 @@ export default function BridgeDashboard() {
     const url = since ? `/api/bridge/delta?since=${encodeURIComponent(since)}` : '/api/bridge/delta';
     try {
       const res = await fetch(url, { cache: 'no-store' });
-      const data = await res.json();
-      if (data.ok && data.items.length > 0) {
-        setAllMessages((prev) => mergeMessages(prev, data.items));
-        latestRef.current = getLatestTimestamp(data.items) ?? latestRef.current;
-      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) return;
+      const incoming = Array.isArray(data.items) ? (data.items as Message[]) : [];
+      if (!incoming.length) return;
+      setAllMessages((prev) => mergeMessages(prev, incoming));
+      latestRef.current = getLatestTimestamp(incoming) ?? latestRef.current;
     } catch {
-      // silent
+      // keep UI stable
     }
   }, []);
 
-  const sendDelta = useCallback(async () => {
-    await loadDelta();
-  }, [loadDelta]);
-
   useEffect(() => {
-    const initial = setTimeout(() => {
-      void loadFull();
-    }, 0);
+    void loadFull();
     const id = setInterval(() => {
-      void sendDelta();
+      void loadDelta();
     }, 3000);
-    return () => {
-      clearTimeout(initial);
-      clearInterval(id);
-    };
-  }, [loadFull, sendDelta]);
+    return () => clearInterval(id);
+  }, [loadFull, loadDelta]);
 
   const conversations = useMemo(() => buildConversations(allMessages), [allMessages]);
-  const normalizedSelected = useMemo(() => normalizeContactId(selected), [selected]);
-  const selectedConversation = useMemo(
-    () => conversations.find((item) => item.contactId === normalizedSelected) ?? null,
-    [conversations, normalizedSelected],
-  );
-  const messages = useMemo(
-    () => allMessages.filter((item) => getConversationKey(item) === normalizedSelected),
-    [allMessages, normalizedSelected],
+  const filteredConversations = useMemo(
+    () => conversations.filter((item) => matchesConversationFilter(item, conversationFilter) && matchesSearch(item, query)),
+    [conversations, conversationFilter, query],
   );
 
+  const normalizedSelected = useMemo(() => normalizeContactId(selected), [selected]);
+  const selectedConversation = useMemo(
+    () => filteredConversations.find((item) => item.contactId === normalizedSelected)
+      ?? conversations.find((item) => item.contactId === normalizedSelected)
+      ?? null,
+    [filteredConversations, conversations, normalizedSelected],
+  );
+
+  const messages = useMemo(() => {
+    const rows = allMessages
+      .filter((item) => getConversationKey(item) === normalizedSelected)
+      .sort((a, b) => (a.receivedAt > b.receivedAt ? 1 : -1));
+
+    if (messageFilter === 'inbound') return rows.filter((item) => item.direction === 'inbound');
+    if (messageFilter === 'outbound') return rows.filter((item) => item.direction === 'outbound');
+    return rows;
+  }, [allMessages, normalizedSelected, messageFilter]);
+
   useEffect(() => {
-    if (autoSelectedRef.current) return;
-    if (!conversations.length) return;
-    autoSelectedRef.current = true;
-    const firstId = conversations[0].contactId;
+    if (!filteredConversations.length) {
+      setSelected('');
+      autoSelectedRef.current = false;
+      return;
+    }
+
+    const selectedExists = filteredConversations.some((item) => item.contactId === normalizedSelected);
+    if (selectedExists) return;
+
+    const firstId = filteredConversations[0].contactId;
     if (firstId) {
+      autoSelectedRef.current = true;
       const timer = setTimeout(() => setSelected(firstId), 0);
       return () => clearTimeout(timer);
     }
-  }, [conversations]);
+  }, [filteredConversations, normalizedSelected]);
 
   useEffect(() => {
     const unacked = messages
@@ -185,15 +233,6 @@ export default function BridgeDashboard() {
     if (!to || !text) return;
 
     const targetLabel = contactName ? `${contactName} (+${to})` : `+${to}`;
-    console.log('[bridge] send:start', {
-      selectedId,
-      contactName,
-      to,
-      targetLabel,
-      text,
-      timestamp: new Date().toISOString(),
-    });
-
     if (!selectedId) {
       setError(`Se trimite către: ${targetLabel}. Confirmă manual că e corect.`);
       return;
@@ -209,21 +248,17 @@ export default function BridgeDashboard() {
         body: JSON.stringify({ to, text }),
       });
       const data = await res.json().catch(() => ({}));
-      console.log('[bridge] send:response', { status: res.status, ok: res.ok, data, targetLabel });
       setSending(false);
       if (!res.ok || !data.ok) {
         setError(data?.details?.error?.message || data?.error || 'Mesajul nu a putut fi trimis.');
-        console.error('[bridge] send:error', { status: res.status, data, targetLabel });
         return;
       }
       setDraft('');
-      await loadDelta();
-      console.log('[bridge] send:done', { to, targetLabel, timestamp: new Date().toISOString() });
+      await loadFull();
     } catch (err) {
       setSending(false);
       const message = err instanceof Error ? err.message : 'Unknown send error';
       setError(message);
-      console.error('[bridge] send:exception', err);
     }
   }
 
@@ -240,27 +275,78 @@ export default function BridgeDashboard() {
             <div className="text-[11px] uppercase tracking-[0.24em] text-white/45">Hidden inbox</div>
             <h1 className="mt-1 text-2xl font-semibold tracking-tight">WhatsApp Bridge</h1>
             <div className="mt-1 text-xs text-white/45">
-              {conversations.length} conversații · {allMessages.length} mesaje · live 3s
+              {filteredConversations.length} conversații vizibile · {allMessages.length} mesaje încărcate · live 3s
             </div>
           </div>
-          <button
-            onClick={logout}
-            className="rounded-full border border-white/15 bg-white/[0.04] px-4 py-2 text-sm text-white/80 hover:bg-white/[0.1]"
-          >
-            Logout
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void loadFull()}
+              className="rounded-full border border-white/15 bg-white/[0.04] px-4 py-2 text-sm text-white/80 hover:bg-white/[0.1]"
+            >
+              Refresh
+            </button>
+            <button
+              onClick={logout}
+              className="rounded-full border border-white/15 bg-white/[0.04] px-4 py-2 text-sm text-white/80 hover:bg-white/[0.1]"
+            >
+              Logout
+            </button>
+          </div>
         </div>
 
         <div className="grid gap-4 lg:grid-cols-[360px_minmax(0,1fr)]">
           <aside className="rounded-[28px] border border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.05),rgba(255,255,255,0.02))] p-3 backdrop-blur-xl">
             <div className="mb-3 px-2 text-xs uppercase tracking-[0.22em] text-white/45">Conversații</div>
+
+            <div className="mb-3 grid gap-2 px-2">
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Caută după nume, telefon, ultim mesaj..."
+                className="rounded-2xl border border-white/12 bg-black/25 px-4 py-3 text-sm text-white placeholder:text-white/35 outline-none"
+              />
+              <div className="flex flex-wrap gap-2">
+                {([
+                  ['all', 'Toate'],
+                  ['replies', 'Doar replies'],
+                  ['unread', 'Doar unread'],
+                ] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    onClick={() => setConversationFilter(value)}
+                    className={`rounded-full px-3 py-1.5 text-xs ${conversationFilter === value ? 'bg-white text-black' : 'border border-white/12 bg-white/[0.04] text-white/70'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="space-y-2">
-              {conversations.map((item) => (
+              {loading ? (
+                <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-4 text-sm text-white/55">
+                  Se încarcă mesajele...
+                </div>
+              ) : null}
+
+              {loadError ? (
+                <div className="rounded-2xl border border-red-400/20 bg-red-500/10 p-4 text-sm text-red-200">
+                  {loadError}
+                </div>
+              ) : null}
+
+              {!loading && !loadError && !filteredConversations.length ? (
+                <div className="rounded-2xl border border-white/8 bg-white/[0.03] p-4 text-sm text-white/55">
+                  Nu am găsit conversații pentru filtrul curent.
+                </div>
+              ) : null}
+
+              {filteredConversations.map((item) => (
                 <button
                   key={item.contactId}
                   onClick={() => setSelected(item.contactId)}
                   className={`w-full rounded-2xl border p-3 text-left transition ${
-                    selected === item.contactId
+                    normalizedSelected === item.contactId
                       ? 'border-white/28 bg-white/[0.08]'
                       : 'border-white/8 bg-white/[0.03] hover:bg-white/[0.05]'
                   }`}
@@ -272,11 +358,18 @@ export default function BridgeDashboard() {
                       </div>
                       <div className="mt-1 text-xs text-white/42">+{item.contactId}</div>
                     </div>
-                    {item.unreadCount > 0 ? (
-                      <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-black">
-                        {item.unreadCount}
-                      </span>
-                    ) : null}
+                    <div className="flex flex-col items-end gap-1">
+                      {item.unreadCount > 0 ? (
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-black">
+                          {item.unreadCount}
+                        </span>
+                      ) : null}
+                      {item.replyCount > 0 ? (
+                        <span className="rounded-full border border-white/15 px-2 py-0.5 text-[11px] text-white/65">
+                          {item.replyCount} replies
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                   <div className="mt-2 line-clamp-2 text-sm text-white/62">{item.lastPreview}</div>
                 </button>
@@ -291,6 +384,25 @@ export default function BridgeDashboard() {
                 <div className="mt-1 text-lg font-semibold">
                   {selectedConversation?.contactName || (selected ? `+${selected}` : 'Selectează o conversație')}
                 </div>
+                {selectedConversation ? (
+                  <div className="mt-1 text-xs text-white/45">+{selectedConversation.contactId}</div>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {([
+                  ['all', 'Toate'],
+                  ['inbound', 'Replies'],
+                  ['outbound', 'Trimise'],
+                ] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    onClick={() => setMessageFilter(value)}
+                    className={`rounded-full px-3 py-1.5 text-xs ${messageFilter === value ? 'bg-white text-black' : 'border border-white/12 bg-white/[0.04] text-white/70'}`}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -298,9 +410,10 @@ export default function BridgeDashboard() {
               <div className="space-y-3">
                 {messages.map((message) => {
                   const lastStatus = message.statusHistory?.[message.statusHistory.length - 1] ?? null;
-                  const failureReason = message.deliveryStatus === 'failed'
-                    ? lastStatus?.errorMessage || (lastStatus?.errorCode ? `Error ${lastStatus.errorCode}` : 'Unknown failure')
-                    : null;
+                  const failureReason =
+                    message.deliveryStatus === 'failed'
+                      ? lastStatus?.errorMessage || (lastStatus?.errorCode ? `Error ${lastStatus.errorCode}` : 'Unknown failure')
+                      : null;
 
                   return (
                     <div
@@ -314,24 +427,20 @@ export default function BridgeDashboard() {
                             : 'border border-white/10 bg-white/[0.04] text-white'
                         }`}
                       >
-                        <div>{message.text || message.preview}</div>
+                        <div className="whitespace-pre-wrap break-words">{message.text || message.preview}</div>
                         <div
                           className={`mt-2 text-[11px] ${message.direction === 'outbound' ? 'text-black/55' : 'text-white/42'}`}
                         >
                           {new Date(message.receivedAt).toLocaleString('ro-RO')}
                           {message.direction === 'outbound' && message.deliveryStatus ? ` · ${message.deliveryStatus}` : ''}
                         </div>
-                        {failureReason ? (
-                          <div className="mt-1 text-[11px] text-red-500">{failureReason}</div>
-                        ) : null}
+                        {failureReason ? <div className="mt-1 text-[11px] text-red-500">{failureReason}</div> : null}
                       </div>
                     </div>
                   );
                 })}
                 {!messages.length ? (
-                  <div className="text-sm text-white/45">
-                    Nu există mesaje încă în această conversație.
-                  </div>
+                  <div className="text-sm text-white/45">Nu există mesaje pentru filtrul curent în această conversație.</div>
                 ) : null}
                 {!!messages.length ? (
                   <div className="pt-2 text-center text-[11px] uppercase tracking-[0.18em] text-white/28">
@@ -362,7 +471,7 @@ export default function BridgeDashboard() {
                   <div className="max-w-[70%] text-sm text-red-300">{error}</div>
                 ) : (
                   <div className="text-xs uppercase tracking-[0.18em] text-white/36">
-                    Live 3s · delta merge · sursă: Netlify Blobs
+                    Live 3s · Blobs sync robust · filtre replies/unread/search
                   </div>
                 )}
                 <button
