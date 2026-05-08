@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { saveInboxMessage, updateOutboundStatus } from '@/lib/whatsapp-inbox';
 
+export const runtime = 'nodejs';
+
 const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN ?? process.env.whatsapp_verify_token;
 const APP_SECRET = process.env.WHATSAPP_SECRET ?? process.env.whatsapp_secret;
 
@@ -109,36 +111,40 @@ export async function POST(request: NextRequest) {
 
   for (const event of messages) {
     if (!event.message?.id) continue;
-    await saveInboxMessage({
-      messageId: event.message.id,
-      direction: 'inbound',
-      contactId: event.from ?? 'unknown',
-      from: event.from,
-      to: event.displayPhoneNumber?.replace(/\D/g, '') ?? null,
-      contactName: event.contact?.profile?.name ?? null,
-      receivedAt: event.receivedAt,
-      timestamp: event.message.timestamp,
-      type: event.message.type,
-      preview: makePreview(event.message),
-      text: event.message.text,
-      phoneNumberId: event.phoneNumberId,
-      displayPhoneNumber: event.displayPhoneNumber,
-      acknowledged: false,
-      acknowledgedAt: null,
-      deliveryStatus: null,
-      statusUpdatedAt: null,
-      statusHistory: [],
-      source: 'whatsapp-business',
-      raw: {
-        kind: event.kind,
-        object: event.object,
-        entryId: event.entryId,
-        field: event.field,
+    try {
+      await saveInboxMessage({
+        messageId: event.message.id,
+        direction: 'inbound',
+        contactId: event.from ?? 'unknown',
         from: event.from,
-        contact: event.contact,
-        message: event.message,
-      },
-    });
+        to: event.displayPhoneNumber?.replace(/\D/g, '') ?? null,
+        contactName: event.contact?.profile?.name ?? null,
+        receivedAt: event.receivedAt,
+        timestamp: event.message.timestamp,
+        type: event.message.type,
+        preview: makePreview(event.message),
+        text: event.message.text,
+        phoneNumberId: event.phoneNumberId,
+        displayPhoneNumber: event.displayPhoneNumber,
+        acknowledged: false,
+        acknowledgedAt: null,
+        deliveryStatus: null,
+        statusUpdatedAt: null,
+        statusHistory: [],
+        source: 'whatsapp-business',
+        raw: {
+          kind: event.kind,
+          object: event.object,
+          entryId: event.entryId,
+          field: event.field,
+          from: event.from,
+          contact: event.contact,
+          message: event.message,
+        },
+      });
+    } catch (error) {
+      console.error('[api/webhook] Failed to persist inbound WhatsApp message', { messageId: event.message.id, error });
+    }
   }
 
   for (const event of statuses) {
@@ -147,14 +153,18 @@ export async function POST(request: NextRequest) {
       ? event.status.errors[0] as { message?: string; code?: number }
       : null;
 
-    await updateOutboundStatus(event.status.id, {
-      status: normalizeDeliveryStatus(event.status.status),
-      timestamp: event.status.timestamp,
-      receivedAt: event.receivedAt,
-      errors: event.status.errors,
-      errorMessage: firstError?.message ?? null,
-      errorCode: typeof firstError?.code === 'number' ? firstError.code : null,
-    });
+    try {
+      await updateOutboundStatus(event.status.id, {
+        status: normalizeDeliveryStatus(event.status.status),
+        timestamp: event.status.timestamp,
+        receivedAt: event.receivedAt,
+        errors: event.status.errors,
+        errorMessage: firstError?.message ?? null,
+        errorCode: typeof firstError?.code === 'number' ? firstError.code : null,
+      });
+    } catch (error) {
+      console.error('[api/webhook] Failed to update outbound WhatsApp status', { messageId: event.status.id, error });
+    }
   }
 
   return NextResponse.json({

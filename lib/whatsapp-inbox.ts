@@ -97,19 +97,26 @@ export async function updateOutboundStatus(
 export async function listInboxMessages(options: ListInboxMessagesOptions = {}) {
   const store = getWhatsappInboxStore();
   const limit = clampLimit(options.limit ?? 100, 1, 5000);
-  const blobs = await listAllInboxBlobs();
-  const filtered: InboxMessage[] = [];
   const wantedConversation = normalizeContactId(options.contactId);
+  const direction = options.direction;
+  const maxScan = Math.max(limit * 25, options.onlyUnacknowledged ? 2000 : 1000);
+  const blobs = await listRelevantInboxBlobs({ direction, maxPerPrefix: maxScan });
+  const filtered: InboxMessage[] = [];
 
   for (const blob of blobs) {
-    const value = await store.get(blob.key, { type: 'json' });
-    const row = value as InboxMessage | null;
-    if (!row) continue;
-    if (options.direction && row.direction !== options.direction) continue;
-    if (options.onlyUnacknowledged && row.acknowledged === true) continue;
-    if (wantedConversation && getConversationKey(row) !== wantedConversation) continue;
-    filtered.push(row);
-    if (filtered.length >= limit) break;
+    try {
+      const value = await store.get(blob.key, { type: 'json' });
+      const row = value as InboxMessage | null;
+      if (!row) continue;
+      if (direction && row.direction !== direction) continue;
+      if (options.onlyUnacknowledged && row.acknowledged === true) continue;
+      if (wantedConversation && getConversationKey(row) !== wantedConversation) continue;
+      filtered.push(row);
+      if (filtered.length >= limit) break;
+    } catch (error) {
+      console.error('[whatsapp-inbox] Failed to read blob', blob.key, error);
+      continue;
+    }
   }
 
   return filtered;
@@ -174,6 +181,24 @@ async function listAllInboxBlobs(options?: { maxPerPrefix?: number }) {
   ]);
 
   return [...inbound, ...outbound].sort((a, b) => getBlobTimestamp(b) - getBlobTimestamp(a));
+}
+
+async function listRelevantInboxBlobs(options?: {
+  direction?: 'inbound' | 'outbound';
+  maxPerPrefix?: number;
+}) {
+  const store = getWhatsappInboxStore();
+  const maxPerPrefix = options?.maxPerPrefix;
+
+  if (options?.direction === 'inbound') {
+    return listBlobPrefix(store, 'inbound/', maxPerPrefix);
+  }
+
+  if (options?.direction === 'outbound') {
+    return listBlobPrefix(store, 'outbound/', maxPerPrefix);
+  }
+
+  return listAllInboxBlobs({ maxPerPrefix });
 }
 
 async function listBlobPrefix(store: ReturnType<typeof getWhatsappInboxStore>, prefix: string, maxBlobs?: number) {

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { saveInboxMessage as saveOutboundMessage } from '@/lib/whatsapp-inbox';
 
+export const runtime = 'nodejs';
+
 const ACCESS_TOKEN = process.env.WHATSAPP_BUSINESS_ACCESS_TOKEN;
 const PHONE_NUMBER_ID = process.env.WHATSAPP_BUSINESS_PHONE_NUMBER_ID;
 const WABA_ID = process.env.WHATSAPP_BUSINESS_WABA_ID;
@@ -116,43 +118,51 @@ export async function POST(request: NextRequest) {
   }
 
   const messageId = extractMessageId(parsed);
+  let persistence: PersistenceResult | null = null;
   if (messageId) {
     const now = new Date().toISOString();
     const preview = body.mode === 'template'
       ? `[template] ${body.template?.name ?? 'unknown'}`
       : (typeof body.text === 'string' ? body.text.trim() : '');
 
-    await saveOutboundMessage({
-      messageId,
-      direction: 'outbound',
-      contactId: to,
-      from: PHONE_NUMBER_ID,
-      to,
-      contactName: null,
-      receivedAt: now,
-      timestamp: now,
-      type: body.mode === 'template' ? 'template' : 'text',
-      preview,
-      text: body.mode === 'template' ? preview : preview,
-      phoneNumberId: PHONE_NUMBER_ID,
-      displayPhoneNumber: null,
-      acknowledged: true,
-      acknowledgedAt: now,
-      deliveryStatus: 'accepted',
-      statusUpdatedAt: now,
-      statusHistory: [
-        {
-          status: 'accepted',
-          timestamp: now,
-          receivedAt: now,
-          errors: null,
-          errorMessage: null,
-          errorCode: null,
-        },
-      ],
-      source: 'whatsapp-business',
-      raw: parsed,
-    });
+    try {
+      await saveOutboundMessage({
+        messageId,
+        direction: 'outbound',
+        contactId: to,
+        from: PHONE_NUMBER_ID,
+        to,
+        contactName: null,
+        receivedAt: now,
+        timestamp: now,
+        type: body.mode === 'template' ? 'template' : 'text',
+        preview,
+        text: body.mode === 'template' ? preview : preview,
+        phoneNumberId: PHONE_NUMBER_ID,
+        displayPhoneNumber: null,
+        acknowledged: true,
+        acknowledgedAt: now,
+        deliveryStatus: 'accepted',
+        statusUpdatedAt: now,
+        statusHistory: [
+          {
+            status: 'accepted',
+            timestamp: now,
+            receivedAt: now,
+            errors: null,
+            errorMessage: null,
+            errorCode: null,
+          },
+        ],
+        source: 'whatsapp-business',
+        raw: parsed,
+      });
+      persistence = { ok: true, error: null };
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unknown persistence error';
+      console.error('[api/whatsapp-send] Failed to persist outbound message', { messageId, to, error });
+      persistence = { ok: false, error: message };
+    }
   }
 
   let notifyOpenClaw: NotifyResult | null = null;
@@ -169,6 +179,7 @@ export async function POST(request: NextRequest) {
     wabaId: WABA_ID,
     phoneNumberId: PHONE_NUMBER_ID,
     result: parsed ?? raw,
+    persistence,
     notifyOpenClaw,
   });
 }
@@ -312,5 +323,10 @@ type OutboundNotification = {
 type NotifyResult = {
   ok: boolean;
   skipped: boolean;
+  error: string | null;
+};
+
+type PersistenceResult = {
+  ok: boolean;
   error: string | null;
 };
