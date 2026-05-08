@@ -117,13 +117,8 @@ export async function listInboxMessages(options: ListInboxMessagesOptions = {}) 
 
 export async function listConversationSummaries(limit = 100) {
   const store = getWhatsappInboxStore();
-  const blobs = await listAllInboxBlobs();
-  const messages = await Promise.all(
-    blobs.map(async (blob) => {
-      const value = await store.get(blob.key, { type: 'json' });
-      return value as InboxMessage | null;
-    }),
-  );
+  const maxScan = Math.max(clampLimit(limit, 1, 5000) * 25, 1500);
+  const blobs = (await listAllInboxBlobs()).slice(0, maxScan);
 
   const map = new Map<
     string,
@@ -138,8 +133,11 @@ export async function listConversationSummaries(limit = 100) {
     }
   >();
 
-  for (const message of messages) {
+  for (const blob of blobs) {
+    const value = await store.get(blob.key, { type: 'json' });
+    const message = value as InboxMessage | null;
     if (!message) continue;
+
     const key = getConversationKey(message);
     if (!key) continue;
 
