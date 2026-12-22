@@ -726,7 +726,7 @@
     "fourSteps": {
       "steps": [
         {
-          "img": "/discover.png",
+          "img": "/img/steps/discover-1280.webp",
           "title": "Planificăm",
           "summary": "Pornim de la obiectiv, public și context.",
           "chips": [
@@ -736,7 +736,7 @@
           ]
         },
         {
-          "img": "/Shape.png",
+          "img": "/img/steps/shape-1280.webp",
           "title": "Structurăm",
           "summary": "Stabilim structura paginilor și regulile de prezentare.",
           "chips": [
@@ -746,7 +746,7 @@
           ]
         },
         {
-          "img": "/bulid.png",
+          "img": "/img/steps/bulid-1280.webp",
           "title": "Construim",
           "summary": "Dezvoltăm, verificăm și pregătim publicarea.",
           "chips": [
@@ -757,7 +757,7 @@
           ]
         },
         {
-          "img": "/lunch.png",
+          "img": "/img/steps/lunch-1280.webp",
           "title": "Publicăm",
           "summary": "Lansăm și urmărim folosirea în situații reale.",
           "chips": [

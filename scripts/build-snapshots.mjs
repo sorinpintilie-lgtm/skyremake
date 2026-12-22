@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import puppeteer from "puppeteer";
+import sharp from "sharp";
 
 const SITES = [
   "https://haionline.ro",
@@ -80,16 +81,8 @@ const SITES = [
 
 const OUT_DIR = path.resolve(process.cwd(), "public", "snapshots");
 const JSON_OUT = path.resolve(process.cwd(), "public", "snapshots", "index.json");
-const FALLBACKS = [
-  "https://picsum.photos/1200/900?grayscale&random=401",
-  "https://picsum.photos/1200/900?grayscale&random=402",
-  "https://picsum.photos/1200/900?grayscale&random=403",
-  "https://picsum.photos/1200/900?grayscale&random=404",
-  "https://picsum.photos/1200/900?grayscale&random=405",
-  "https://picsum.photos/1200/900?grayscale&random=406",
-  "https://picsum.photos/1200/900?grayscale&random=407",
-  "https://picsum.photos/1200/900?grayscale&random=408",
-];
+// The 3D portfolio menu draws every snapshot into a 512x512 cell, so that is the size we store.
+const CELL = 512;
 
 const slug = (url) =>
   new URL(url)
@@ -104,17 +97,30 @@ async function capturePage(page, url) {
   return page.screenshot({ type: "png", fullPage: false });
 }
 
+// Usage:
+//   npm run snapshots:build                 -> capture every site in SITES
+//   npm run snapshots:build -- --missing    -> only sites without a snapshot yet
+//   npm run snapshots:build -- https://x.ro -> only the given URLs
 async function main() {
   await fs.mkdir(OUT_DIR, { recursive: true });
+  let mapping = {};
+  try {
+    mapping = JSON.parse(await fs.readFile(JSON_OUT, "utf8"));
+  } catch {
+    // first run
+  }
+
+  const args = process.argv.slice(2);
+  const onlyMissing = args.includes("--missing");
+  const explicit = args.filter((a) => /^https?:\/\//.test(a));
+  const targets = explicit.length ? explicit : onlyMissing ? SITES.filter((u) => !mapping[u]) : SITES;
+
   const browser = await puppeteer.launch({ headless: true });
   const page = await browser.newPage();
   await page.setViewport({ width: 1400, height: 900 });
 
-  const mapping = {};
-
-  for (let i = 0; i < SITES.length; i += 1) {
-    const url = SITES[i];
-    const file = `${slug(url)}.png`;
+  for (const url of targets) {
+    const file = `${slug(url)}.webp`;
     const filePath = path.join(OUT_DIR, file);
 
     try {
@@ -139,18 +145,19 @@ async function main() {
         buffer = captured;
       }
 
-      await fs.writeFile(filePath, buffer);
+      await sharp(buffer).resize(CELL, CELL, { fit: "fill" }).webp({ quality: 72, effort: 6 }).toFile(filePath);
       mapping[url] = `/snapshots/${file}`;
       console.log(`[snapshots] ok ${url} -> ${file}`);
     } catch {
-      mapping[url] = FALLBACKS[i % FALLBACKS.length];
-      console.log(`[snapshots] fallback ${url} -> ${mapping[url]}`);
+      // No snapshot: the menu shows a "Preview unavailable" tile for this site.
+      delete mapping[url];
+      console.log(`[snapshots] failed ${url}`);
     }
 
     await timeout(150);
   }
 
-  await fs.writeFile(JSON_OUT, JSON.stringify(mapping, null, 2), "utf8");
+  await fs.writeFile(JSON_OUT, JSON.stringify(mapping, null, 2) + "\n", "utf8");
   await browser.close();
   console.log(`[snapshots] manifest written: ${JSON_OUT}`);
 }

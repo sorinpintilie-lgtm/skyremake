@@ -1,7 +1,15 @@
 "use client";
 
 import { useState } from 'react';
+import Script from 'next/script';
 import { useRouter } from 'next/navigation';
+import { TURNSTILE_SITE_KEY } from '@/lib/turnstile';
+
+declare global {
+  interface Window {
+    turnstile?: { reset: (widget?: string) => void };
+  }
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -12,19 +20,22 @@ export default function BridgeLoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  async function submit(event: React.FormEvent) {
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // Token added to the form by the Cloudflare Turnstile widget (when it is switched on).
+    const turnstileToken = new FormData(event.currentTarget).get('cf-turnstile-response')?.toString() || undefined;
     setLoading(true);
     setError('');
     const res = await fetch('/api/bridge/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, turnstileToken }),
     });
     const data = await res.json().catch(() => ({}));
     setLoading(false);
     if (!res.ok || !data.ok) {
-      setError(data?.error || 'Autentificare eșuată');
+      setError(res.status === 429 ? 'Prea multe încercări. Așteaptă un minut.' : data?.error || 'Autentificare eșuată');
+      window.turnstile?.reset();
       return;
     }
     router.push('/bridge');
@@ -42,6 +53,12 @@ export default function BridgeLoginPage() {
           <input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="Username" className="rounded-2xl border border-white/12 bg-black/25 px-4 py-3 text-sm text-white placeholder:text-white/35 outline-none" />
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" className="rounded-2xl border border-white/12 bg-black/25 px-4 py-3 text-sm text-white placeholder:text-white/35 outline-none" />
         </div>
+        {TURNSTILE_SITE_KEY ? (
+          <>
+            <Script src="https://challenges.cloudflare.com/turnstile/v0/api.js" strategy="afterInteractive" />
+            <div className="cf-turnstile mt-4" data-sitekey={TURNSTILE_SITE_KEY} data-theme="dark" />
+          </>
+        ) : null}
         {error ? <div className="mt-3 text-sm text-red-300">{error}</div> : null}
         <button disabled={loading} className="mt-5 w-full rounded-full bg-white px-5 py-3 text-sm font-semibold text-black transition hover:bg-white/92 disabled:opacity-50">{loading ? 'Se autentifică...' : 'Intră în inbox'}</button>
       </form>

@@ -15,38 +15,15 @@ import MagicBento from "@/components/magic-bento";
 import siteText from "@/content/site-text.json";
 
 const ease = [0.22, 1, 0.36, 1] as const;
-const placeholderImages = [
-  "https://img.freepik.com/free-vector/vector-3d-abstract-human-head-made-black-white-stripes-monochrome-ripple-surface-illustration-head-profile-sliced-minimalistic-design-layout-business-presentations-flyers-posters_1217-6441.jpg?t=st=1770838359~exp=1770841959~hmac=9b5e6b0e2ae698b38f5131ca15f7211d431728222a41ed1b2fa51ae465fcdcd5",
-  "https://picsum.photos/1200/900?grayscale&random=401",
-  "https://picsum.photos/1200/900?grayscale&random=402",
-  "https://picsum.photos/1200/900?grayscale&random=403",
-  "https://picsum.photos/1200/900?grayscale&random=404",
-  "https://picsum.photos/1200/900?grayscale&random=405",
-  "https://picsum.photos/1200/900?grayscale&random=406",
-  "https://picsum.photos/1200/900?grayscale&random=407",
-  "https://picsum.photos/1200/900?grayscale&random=408",
-] as const;
-
-const localFallbackImages = [
-  "/sky/card-1.jpg",
-  "/sky/card-2.jpg",
-  "/sky/card-3.jpg",
-  "/sky/card-4.jpg",
-  "/sky/card-5.jpg",
-  "/sky/card-6.jpg",
-  "/sky/bento-1.jpg",
-  "/sky/bento-2.jpg",
-  "/sky/bento-3.jpg",
-  "/sky/bento-4.jpg",
-] as const;
+// Background photo for the closing contact section (served by picsum.photos, not from our bandwidth).
+const contactBackgroundImage = "https://picsum.photos/1200/900?grayscale&random=405";
 
 const navLinks = siteText.shared.navLinks;
 
-const snapshotPathFromLink = (link: string, fallbackIndex = 1) => {
-  const manifest = snapshotManifest as Record<string, string>;
-  const path = manifest[link];
-  if (path && path.startsWith("/")) return path;
-  return localFallbackImages[fallbackIndex % localFallbackImages.length];
+// Local snapshot for a portfolio link, or "" when there is none (the menu then draws a placeholder tile).
+const snapshotPathFromLink = (link: string) => {
+  const path = (snapshotManifest as Record<string, string>)[link];
+  return path && path.startsWith("/") ? path : "";
 };
 
 function useMotion() {
@@ -150,7 +127,17 @@ function Hero() {
           >
             <div className="relative aspect-[4/5] overflow-hidden rounded-[24px] sm:aspect-[4/5]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/ochi.png" alt="Sky showcase" className="mono-ui-media h-full w-full object-cover" />
+              <img
+                src="/img/ochi-832.webp"
+                srcSet="/img/ochi-480.webp 480w, /img/ochi-832.webp 832w"
+                sizes="(min-width: 1024px) 480px, (min-width: 640px) 34vw, 92vw"
+                width={832}
+                height={1248}
+                fetchPriority="high"
+                decoding="async"
+                alt="Sky showcase"
+                className="mono-ui-media h-full w-full object-cover"
+              />
               <div className="absolute inset-0 bg-[linear-gradient(to_top,rgba(0,0,0,0.82),rgba(0,0,0,0.06))]" />
               <div className="absolute left-3 top-3 rounded-full border border-white/20 bg-black/38 px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-white/72 backdrop-blur sm:hidden">
                 {hero.imageTag}
@@ -412,7 +399,15 @@ function StoryPanels() {
             >
               <div className="relative col-span-3 min-h-[220px] sm:col-span-7 sm:min-h-[260px] lg:min-h-[360px]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={p.img} alt="" className="mono-ui-media absolute inset-0 h-full w-full object-cover" />
+                <img
+                  src={p.img}
+                  srcSet={`${p.img.replace("-1280.webp", "-640.webp")} 640w, ${p.img} 1280w`}
+                  sizes="(min-width: 1024px) 700px, (min-width: 640px) 58vw, 46vw"
+                  loading="lazy"
+                  decoding="async"
+                  alt=""
+                  className="mono-ui-media absolute inset-0 h-full w-full object-cover"
+                />
                 <div className="absolute inset-0 bg-[linear-gradient(to_right,rgba(0,0,0,0.15),rgba(0,0,0,0.58))] lg:bg-[linear-gradient(to_top,rgba(0,0,0,0.2),rgba(0,0,0,0.55))]" />
               </div>
               <div className="col-span-3 flex items-center p-4 sm:col-span-5 sm:p-10">
@@ -442,18 +437,17 @@ function StoryPanels() {
 
 function OrbitShowcase() {
   const showcase = siteText.home.interactiveShowcase;
-  const selectedWork = showcase.items.map((item, index) => ({
-    ...item,
-    image: placeholderImages[(index + 1) % placeholderImages.length],
-  }));
-
-  const items = selectedWork.map((work) => ({
-    image: work.image,
-    link: work.href,
-    title: work.project,
-    description: `${work.type} · ${work.outcome}`,
-  }));
-  const listedWork = selectedWork.slice(0, 4);
+  const items = React.useMemo(
+    () =>
+      showcase.items.map((work) => ({
+        image: snapshotPathFromLink(work.href),
+        link: work.href,
+        title: work.project,
+        description: `${work.type} · ${work.outcome}`,
+      })),
+    [showcase.items],
+  );
+  const listedWork = showcase.items.slice(0, 4);
 
   return (
     <section className="section-divider relative py-14 sm:py-18">
@@ -465,13 +459,7 @@ function OrbitShowcase() {
         </div>
 
         <div className="reveal-blur relative h-[360px] overflow-hidden rounded-[24px] sm:h-[560px] sm:rounded-[28px]">
-          <InfiniteMenu
-            items={items.map((item, index) => ({
-              ...item,
-              image: snapshotPathFromLink(item.link, index),
-            }))}
-            scale={0.7}
-          />
+          <InfiniteMenu items={items} scale={0.7} />
         </div>
 
         <div className="mobile-snap-row reveal-blur -mx-1 mt-5 flex gap-3 overflow-x-auto px-1 pb-1 sm:mt-6 sm:grid sm:grid-cols-2 sm:gap-3 sm:overflow-visible sm:px-0 sm:pb-0 xl:grid-cols-4">
@@ -596,28 +584,28 @@ function WhySky() {
 
 function PartnerLogoRail() {
   const logos = [
-    { src: "/logos/artisdenta logo.png", alt: "Logo partener 01", href: "#work" },
-    { src: "/logos/eNumismatica.ro_logo.png", alt: "Logo partener 02", href: "#work" },
-    { src: "/logos/favicon.png", alt: "Logo partener 03", href: "#work" },
-    { src: "/logos/file_0000000004c461fdaddf55c47348a021.png", alt: "Logo partener 04", href: "#work" },
+    { src: "/logos/artisdenta-logo.webp", alt: "Logo partener 01", href: "#work" },
+    { src: "/logos/enumismatica-ro_logo.webp", alt: "Logo partener 02", href: "#work" },
+    { src: "/logos/favicon.webp", alt: "Logo partener 03", href: "#work" },
+    { src: "/logos/file_0000000004c461fdaddf55c47348a021.webp", alt: "Logo partener 04", href: "#work" },
     { src: "/logos/fulllogo_transparent.avif", alt: "Logo partener 05", href: "#work" },
-    { src: "/logos/IMG_2868 (2).PNG", alt: "Logo partener 06", href: "#work" },
-    { src: "/logos/IMG_9812.png", alt: "Logo partener 07", href: "#work" },
-    { src: "/logos/loglogo.png", alt: "Logo partener 08", href: "#work" },
-    { src: "/logos/logo (1).png", alt: "Logo partener 09", href: "#work" },
-    { src: "/logos/logo (2).png", alt: "Logo partener 10", href: "#work" },
-    { src: "/logos/logo (3).png", alt: "Logo partener 11", href: "#work" },
-    { src: "/logos/logo (5).png", alt: "Logo partener 12", href: "#work" },
-    { src: "/logos/logo_2.png", alt: "Logo partener 13", href: "#work" },
-    { src: "/logos/logo_bakery-removebg-preview.png", alt: "Logo partener 14", href: "#work" },
-    { src: "/logos/logo_pink.png", alt: "Logo partener 15", href: "#work" },
-    { src: "/logos/logo_v1_Școala de Beauty.png", alt: "Logo partener 16", href: "#work" },
+    { src: "/logos/img_2868-2.webp", alt: "Logo partener 06", href: "#work" },
+    { src: "/logos/img_9812.webp", alt: "Logo partener 07", href: "#work" },
+    { src: "/logos/loglogo.webp", alt: "Logo partener 08", href: "#work" },
+    { src: "/logos/logo-1.webp", alt: "Logo partener 09", href: "#work" },
+    { src: "/logos/logo-2.webp", alt: "Logo partener 10", href: "#work" },
+    { src: "/logos/logo-3.webp", alt: "Logo partener 11", href: "#work" },
+    { src: "/logos/logo-5.webp", alt: "Logo partener 12", href: "#work" },
+    { src: "/logos/logo_2.webp", alt: "Logo partener 13", href: "#work" },
+    { src: "/logos/logo_bakery-removebg-preview.webp", alt: "Logo partener 14", href: "#work" },
+    { src: "/logos/logo_pink.webp", alt: "Logo partener 15", href: "#work" },
+    { src: "/logos/logo_v1_scoala-de-beauty.webp", alt: "Logo partener 16", href: "#work" },
     { src: "/logos/logo-color (1).svg", alt: "Logo partener 17", href: "#work" },
-    { src: "/logos/logohr (1).png", alt: "Logo partener 18", href: "#work" },
-    { src: "/logos/logooac.png", alt: "Logo partener 19", href: "#work" },
-    { src: "/logos/profilo_metal_logo.png", alt: "Logo partener 20", href: "#work" },
-    { src: "/logos/sba_logo.PNG", alt: "Logo partener 21", href: "#work" },
-    { src: "/logos/Sdental.png", alt: "Logo partener 22", href: "#work" },
+    { src: "/logos/logohr-1.webp", alt: "Logo partener 18", href: "#work" },
+    { src: "/logos/logooac.webp", alt: "Logo partener 19", href: "#work" },
+    { src: "/logos/profilo_metal_logo.webp", alt: "Logo partener 20", href: "#work" },
+    { src: "/logos/sba_logo.webp", alt: "Logo partener 21", href: "#work" },
+    { src: "/logos/sdental.webp", alt: "Logo partener 22", href: "#work" },
   ];
 
   return (
@@ -726,7 +714,7 @@ function Contact() {
         >
           <div className="relative min-h-[380px] p-5 sm:p-12">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={placeholderImages[5]} alt="" className="mono-ui-media absolute inset-0 h-full w-full object-cover" />
+            <img src={contactBackgroundImage} alt="" loading="lazy" decoding="async" className="mono-ui-media absolute inset-0 h-full w-full object-cover" />
             <div className="absolute inset-0 bg-[linear-gradient(to_top,rgba(0,0,0,0.9),rgba(0,0,0,0.35))]" />
             <div className="relative z-10 max-w-2xl">
               <div className="text-xs uppercase tracking-[0.28em] text-white/60">{footerCta.label}</div>

@@ -24,7 +24,7 @@ export default function WhatWeDoPage() {
       description={whatWeDoText.hero.description}
       primaryCta={{ href: "/contact", label: whatWeDoText.hero.primaryCta }}
       secondaryCta={{ href: "/work", label: whatWeDoText.hero.secondaryCta }}
-      heroImage="/IMG_2427.jpg"
+      heroImage="/img/pages/what-we-do.webp"
       heroLayout="minimal"
       heroTone="capabilities"
       heroBadge={whatWeDoText.hero.heroBadge}
