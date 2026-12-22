@@ -39,7 +39,7 @@ export default function ContactPage() {
       description={contactText.hero.description}
       primaryCta={{ href: "mailto:hello@sky.ro", label: contactText.hero.primaryCta }}
       secondaryCta={{ href: "/who-we-are", label: contactText.hero.secondaryCta }}
-      heroImage="/IMG_2424.jpg"
+      heroImage="/img/pages/contact.webp"
       heroLayout="concierge"
       heroTone="contact"
       heroBadge={contactText.hero.heroBadge}

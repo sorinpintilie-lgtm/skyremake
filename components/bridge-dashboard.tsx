@@ -163,10 +163,30 @@ export default function BridgeDashboard() {
   }, [loadConversations]);
 
   useEffect(() => {
-    const id = setInterval(() => {
-      void loadDelta();
-    }, 3000);
-    return () => clearInterval(id);
+    // Poll every 3s only while the tab is visible; a dashboard left open in a background
+    // tab would otherwise call the server ~1,200 times an hour.
+    let id: ReturnType<typeof setInterval> | null = null;
+    const start = () => {
+      if (id === null) id = setInterval(() => void loadDelta(), 3000);
+    };
+    const stop = () => {
+      if (id !== null) clearInterval(id);
+      id = null;
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadDelta();
+        start();
+      } else {
+        stop();
+      }
+    };
+    if (document.visibilityState === 'visible') start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [loadDelta]);
 
   const filteredConversations = useMemo(

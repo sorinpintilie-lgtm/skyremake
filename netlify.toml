@@ -1,0 +1,72 @@
+# Build command and publish settings stay in the Netlify UI; this file only adds the extras below.
+
+[build.environment]
+  # puppeteer is only used locally by `npm run snapshots:build`; skip its ~170 MB Chrome download on Netlify builds.
+  PUPPETEER_SKIP_DOWNLOAD = "true"
+
+# ---------------------------------------------------------------------------
+# Old addresses (from the domain's previous site) that visitors and search engines still request.
+# ---------------------------------------------------------------------------
+[[redirects]]
+  from = "/despre-noi"
+  to = "/who-we-are"
+  status = 301
+
+[[redirects]]
+  from = "/despre"
+  to = "/who-we-are"
+  status = 301
+
+[[redirects]]
+  from = "/about"
+  to = "/who-we-are"
+  status = 301
+
+[[redirects]]
+  from = "/about-us"
+  to = "/who-we-are"
+  status = 301
+
+[[redirects]]
+  from = "/contacte"
+  to = "/contact"
+  status = 301
+
+[[redirects]]
+  from = "/contact-us"
+  to = "/contact"
+  status = 301
+
+[[redirects]]
+  from = "/pages/contact"
+  to = "/contact"
+  status = 301
+
+[[redirects]]
+  from = "/pagina/contact"
+  to = "/contact"
+  status = 301
+
+# ---------------------------------------------------------------------------
+# Let browsers keep images for a week instead of re-checking them on every visit.
+# (File names aren't versioned, so a changed image shows up within 7 days; rename it to update instantly.)
+# ---------------------------------------------------------------------------
+[[headers]]
+  for = "/img/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, stale-while-revalidate=86400"
+
+[[headers]]
+  for = "/snapshots/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, stale-while-revalidate=86400"
+
+[[headers]]
+  for = "/logos/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, stale-while-revalidate=86400"
+
+[[headers]]
+  for = "/sky/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, stale-while-revalidate=86400"

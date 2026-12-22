@@ -25,7 +25,7 @@ export default function WhoWeArePage() {
       description={whoText.hero.description}
       primaryCta={{ href: "/contact", label: whoText.hero.primaryCta }}
       secondaryCta={{ href: "/what-we-do", label: whoText.hero.secondaryCta }}
-      heroImage="/IMG_2426.jpg"
+      heroImage="/img/pages/who-we-are.webp"
       heroLayout="editorial"
       heroTone="identity"
       heroBadge={whoText.hero.heroBadge}

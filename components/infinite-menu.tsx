@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { mat4, quat, vec2, vec3 } from "gl-matrix";
 
 interface InfiniteMenuItem {
@@ -477,14 +477,41 @@ class InfiniteGridMenu {
     this.#updateProjectionMatrix();
   }
 
+  #rafId = 0;
+  #running = false;
+  #destroyed = false;
+
   run(time = 0) {
-    this.#deltaTime = Math.min(32, time - this.#time);
+    if (!this.#running || this.#destroyed) return;
+    this.#deltaTime = Math.max(0, Math.min(32, time - this.#time));
     this.#time = time;
     this.#deltaFrames = this.#deltaTime / this.TARGET_FRAME_DURATION;
     this.#frames += this.#deltaFrames;
     this.#animate(this.#deltaTime);
     this.#render();
-    requestAnimationFrame((t) => this.run(t));
+    this.#rafId = requestAnimationFrame((t) => this.run(t));
+  }
+
+  /** Start (or resume) the render loop. Safe to call repeatedly. */
+  start() {
+    if (this.#running || this.#destroyed) return;
+    this.#running = true;
+    this.#rafId = requestAnimationFrame((t) => {
+      this.#time = t;
+      this.run(t);
+    });
+  }
+
+  /** Pause the render loop (e.g. when the menu scrolls out of view). */
+  stop() {
+    this.#running = false;
+    cancelAnimationFrame(this.#rafId);
+  }
+
+  destroy() {
+    this.stop();
+    this.#destroyed = true;
+    if (this.tex) this.gl.deleteTexture(this.tex);
   }
 
   #init(onInit: ((sk: InfiniteGridMenu) => void) | null) {
@@ -542,7 +569,6 @@ class InfiniteGridMenu {
 
   #initTexture() {
     const gl = this.gl;
-    console.log("[InfiniteMenu] initTexture start", { itemCount: this.items.length });
     this.tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -554,49 +580,35 @@ class InfiniteGridMenu {
     this.atlasSize = Math.ceil(Math.sqrt(itemCount));
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d")!;
-    const cellSize = 512;
+    // 512px cells, shrunk if needed so the atlas fits the GPU's texture limit
+    // (many phones cap textures at 4096px; 9 x 512 = 4608 would fail there).
+    const maxTexture = (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) || 4096;
+    const cellSize = Math.min(512, Math.floor(maxTexture / this.atlasSize));
     canvas.width = this.atlasSize * cellSize;
     canvas.height = this.atlasSize * cellSize;
 
     Promise.all(this.items.map((item) => new Promise<HTMLImageElement | null>((resolve) => {
-      console.log("[InfiniteMenu] loading image", { title: item.title, url: item.image });
-      const img = new Image();
-      img.onload = () => {
-        console.log("[InfiniteMenu] image loaded", {
-          title: item.title,
-          url: item.image,
-          width: img.naturalWidth,
-          height: img.naturalHeight,
-        });
-        resolve(img);
-      };
-      img.onerror = () => {
-        console.error("[InfiniteMenu] image failed", { title: item.title, url: item.image });
+      if (!item.image) {
         resolve(null);
-      };
+        return;
+      }
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
       img.src = item.image;
     }))).then((images) => {
-      console.log("[InfiniteMenu] atlas population", {
-        total: images.length,
-        loaded: images.filter(Boolean).length,
-        failed: images.filter((i) => i === null).length,
-      });
+      if (this.#destroyed) return;
       images.forEach((img, i) => {
         const x = (i % this.atlasSize) * cellSize;
         const y = Math.floor(i / this.atlasSize) * cellSize;
 
         if (img) {
-          console.log("[InfiniteMenu] drawing loaded image", { index: i, x, y });
           ctx.drawImage(img, x, y, cellSize, cellSize);
           return;
         }
 
-        // Fallback when snapshot provider blocks or fails.
-        console.warn("[InfiniteMenu] drawing fallback tile", {
-          index: i,
-          title: this.items[i]?.title,
-          image: this.items[i]?.image,
-        });
+        // No snapshot (site offline or not captured yet): draw a labelled placeholder tile.
         ctx.fillStyle = "#050505";
         ctx.fillRect(x, y, cellSize, cellSize);
         ctx.strokeStyle = "rgba(255,255,255,0.24)";
@@ -612,7 +624,6 @@ class InfiniteGridMenu {
       gl.bindTexture(gl.TEXTURE_2D, this.tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
       gl.generateMipmap(gl.TEXTURE_2D);
-      console.log("[InfiniteMenu] texture upload complete");
     });
   }
 
@@ -771,46 +782,86 @@ const defaultItems: InfiniteMenuItem[] = [
 ];
 
 export default function InfiniteMenu({ items = [], scale = 1.0 }: InfiniteMenuProps) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [activeItem, setActiveItem] = useState<InfiniteMenuItem | null>(() => (items.length ? items[0] : defaultItems[0]));
   const [isMoving, setIsMoving] = useState(false);
+  // Don't create the WebGL scene (or download the ~70 portfolio snapshots) until the
+  // menu is close to the viewport. Visitors and bots that never scroll here skip it entirely.
+  const [nearViewport, setNearViewport] = useState(false);
+  const sketchRef = useRef<InfiniteGridMenu | null>(null);
+  const visibleRef = useRef(false);
+
+  // Items are compared by content, so a parent re-render with a new (but equal) array
+  // does not tear down and rebuild the whole scene.
+  const itemsKey = JSON.stringify(items.map((item) => [item.image, item.link, item.title, item.description]));
+  const stableItems = useMemo(() => items, [itemsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const lazy = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNearViewport(true);
+          lazy.disconnect();
+        }
+      },
+      { rootMargin: "600px 0px" },
+    );
+    const visibility = new IntersectionObserver((entries) => {
+      const visible = entries.some((e) => e.isIntersecting);
+      visibleRef.current = visible;
+      const sketch = sketchRef.current;
+      if (!sketch) return;
+      if (visible && document.visibilityState === "visible") sketch.start();
+      else sketch.stop();
+    });
+    lazy.observe(wrap);
+    visibility.observe(wrap);
+    return () => {
+      lazy.disconnect();
+      visibility.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    let sketch: InfiniteGridMenu | undefined;
+    if (!nearViewport || !canvas) return;
 
+    const source = stableItems.length ? stableItems : defaultItems;
     const handleActiveItem = (index: number) => {
-      const source = items.length ? items : defaultItems;
-      const itemIndex = index % source.length;
-      setActiveItem(source[itemIndex]);
+      setActiveItem(source[index % source.length]);
     };
 
-    const source = items.length ? items : defaultItems;
-
-    if (canvas) {
-      sketch = new InfiniteGridMenu(
-        canvas,
-        source,
-        handleActiveItem,
-        setIsMoving,
-        (sk) => sk.run(),
-        scale
-      );
+    let sketch: InfiniteGridMenu;
+    try {
+      sketch = new InfiniteGridMenu(canvas, source, handleActiveItem, setIsMoving, null, scale);
+    } catch {
+      return; // no WebGL2: leave the static caption in place
     }
+    sketchRef.current = sketch;
+    if (visibleRef.current && document.visibilityState === "visible") sketch.start();
 
-    const handleResize = () => {
-      if (sketch) sketch.resize();
+    const handleResize = () => sketch.resize();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible" && visibleRef.current) sketch.start();
+      else sketch.stop();
     };
     window.addEventListener("resize", handleResize);
+    document.addEventListener("visibilitychange", handleVisibility);
     handleResize();
 
     return () => {
       window.removeEventListener("resize", handleResize);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      sketch.destroy();
+      if (sketchRef.current === sketch) sketchRef.current = null;
     };
-  }, [items, scale]);
+  }, [nearViewport, stableItems, scale]);
 
   return (
-    <div className="infinite-menu-wrap">
+    <div ref={wrapRef} className="infinite-menu-wrap">
       <canvas id="infinite-grid-menu-canvas" ref={canvasRef} />
 
       {activeItem && (

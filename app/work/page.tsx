@@ -1,5 +1,6 @@
 "use client";
 
+import React from "react";
 import { motion } from "framer-motion";
 import snapshotManifest from "@/public/snapshots/index.json";
 import InfiniteMenu from "@/components/infinite-menu";
@@ -11,24 +12,10 @@ import SkyPageShell, {
   useMotionPreset,
 } from "@/components/sky-page-shell";
 
-const localFallbackImages = [
-  "/sky/card-1.jpg",
-  "/sky/card-2.jpg",
-  "/sky/card-3.jpg",
-  "/sky/card-4.jpg",
-  "/sky/card-5.jpg",
-  "/sky/card-6.jpg",
-  "/sky/bento-1.jpg",
-  "/sky/bento-2.jpg",
-  "/sky/bento-3.jpg",
-  "/sky/bento-4.jpg",
-] as const;
-
-const snapshotPathFromLink = (link: string, fallbackIndex = 1) => {
-  const manifest = snapshotManifest as Record<string, string>;
-  const path = manifest[link];
-  if (path && path.startsWith("/")) return path;
-  return localFallbackImages[fallbackIndex % localFallbackImages.length];
+// Local snapshot for a portfolio link, or "" when there is none (the menu then draws a placeholder tile).
+const snapshotPathFromLink = (link: string) => {
+  const path = (snapshotManifest as Record<string, string>)[link];
+  return path && path.startsWith("/") ? path : "";
 };
 
 const workText = siteText.work;
@@ -37,6 +24,10 @@ const outcomes = workText.outcomes.cases;
 
 export default function WorkPage() {
   const m = useMotionPreset();
+  const menuItems = React.useMemo(
+    () => featuredWork.map((item) => ({ ...item, image: snapshotPathFromLink(item.link) })),
+    [],
+  );
 
   return (
     <SkyPageShell
@@ -45,7 +36,7 @@ export default function WorkPage() {
       description={workText.hero.description}
       primaryCta={{ href: "/contact", label: workText.hero.primaryCta }}
       secondaryCta={{ href: "/what-we-do", label: workText.hero.secondaryCta }}
-      heroImage="/envato-labs-image-edit-7.png"
+      heroImage="/img/pages/work.webp"
       heroLayout="immersive"
       heroTone="showcase"
       heroBadge={workText.hero.heroBadge}
@@ -64,13 +55,7 @@ export default function WorkPage() {
           />
 
           <div className="reveal-blur relative mt-8 h-[360px] overflow-hidden rounded-[24px] sm:h-[560px] sm:rounded-[28px]">
-            <InfiniteMenu
-              items={featuredWork.map((item, index) => ({
-                ...item,
-                image: snapshotPathFromLink(item.link, index),
-              }))}
-              scale={0.74}
-            />
+            <InfiniteMenu items={menuItems} scale={0.74} />
           </div>
         </Container>
       </section>
